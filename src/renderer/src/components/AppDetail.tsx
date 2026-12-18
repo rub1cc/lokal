@@ -1,8 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { AppState, AppView, LogLine, Project } from "@shared/types";
 import type { Notify } from "../App";
 import { api, appUrl, cx, formatUptime, stripAnsi } from "../lib";
 import { Button, Menu, Icon, StatusBadge, toneOf } from "../ui";
+import { findMatches, splitLine } from "../logSearch";
+import { detectLevel } from "../logLevel";
 
 const MAX_LINES = 3000;
 
@@ -177,6 +179,16 @@ function Logs({ appId }: { appId: string }) {
   const [follow, setFollow] = useState(true);
   const box = useRef<HTMLDivElement>(null);
 
+  // Search
+  const [searching, setSearching] = useState(false);
+  const [query, setQuery] = useState("");
+  const [caseSensitive, setCaseSensitive] = useState(false);
+  const [onlyMatches, setOnlyMatches] = useState(false);
+  const [current, setCurrent] = useState(0);
+  // Bumped whenever the current match should be scrolled into view; new log lines alone don't.
+  const [jump, setJump] = useState(0);
+  const input = useRef<HTMLInputElement>(null);
+
   useEffect(() => {
     let alive = true;
     void api.getLogs(appId).then((l) => alive && setLines(l));
@@ -194,15 +206,72 @@ function Logs({ appId }: { appId: string }) {
     };
   }, [appId]);
 
+  const texts = useMemo(() => lines.map((l) => stripAnsi(l.text)), [lines]);
+  const levels = useMemo(() => texts.map(detectLevel), [texts]);
+  const active = searching && query !== "";
+  const matches = useMemo(() => (active ? findMatches(texts, query, caseSensitive) : []), [active, texts, query, caseSensitive]);
+  // Index of the first match on each line that has one.
+  const firstMatch = useMemo(() => {
+    const map = new Map<number, number>();
+    matches.forEach((m, i) => {
+      if (!map.has(m.line)) map.set(m.line, i);
+    });
+    return map;
+  }, [matches]);
+  const shown = Math.min(current, Math.max(matches.length - 1, 0));
+
   useLayoutEffect(() => {
     if (follow && box.current) box.current.scrollTop = box.current.scrollHeight;
   }, [lines, follow]);
+
+  useLayoutEffect(() => {
+    if (!jump) return;
+    const el = box.current?.querySelector(".log-match.current");
+    if (el) {
+      setFollow(false);
+      el.scrollIntoView({ block: "center" });
+    }
+  }, [jump]);
+
+  // ⌘F / Ctrl+F opens the search, or selects its text if it is already open.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        setSearching(true);
+        requestAnimationFrame(() => input.current?.select());
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const search = (next: { query?: string; caseSensitive?: boolean; onlyMatches?: boolean }) => {
+    if (next.query !== undefined) setQuery(next.query);
+    if (next.caseSensitive !== undefined) setCaseSensitive(next.caseSensitive);
+    if (next.onlyMatches !== undefined) setOnlyMatches(next.onlyMatches);
+    setCurrent(0);
+    setJump((n) => n + 1);
+  };
+
+  const step = (delta: number) => {
+    if (!matches.length) return;
+    setCurrent((shown + delta + matches.length) % matches.length);
+    setJump((n) => n + 1);
+  };
+
+  const close = () => {
+    setSearching(false);
+    setOnlyMatches(false);
+  };
 
   const onScroll = () => {
     const el = box.current;
     if (!el) return;
     setFollow(el.scrollHeight - el.scrollTop - el.clientHeight < 24);
   };
+
+  const filtering = active && onlyMatches;
 
   return (
     <section className="logs">
@@ -217,9 +286,23 @@ function Logs({ appId }: { appId: string }) {
           <Button
             variant="ghost"
             size="sm"
+            icon="search"
+            title="Search output (⌘F)"
+            className={cx(searching && "is-on")}
+            onClick={() => {
+              if (searching) close();
+              else {
+                setSearching(true);
+                requestAnimationFrame(() => input.current?.focus());
+              }
+            }}
+          />
+          <Button
+            variant="ghost"
+            size="sm"
             icon="copy"
             title="Copy output"
-            onClick={() => void navigator.clipboard.writeText(lines.map((l) => stripAnsi(l.text)).join("\n"))}
+            onClick={() => void navigator.clipboard.writeText(texts.join("\n"))}
           />
           <Button
             variant="ghost"
@@ -233,15 +316,84 @@ function Logs({ appId }: { appId: string }) {
           />
         </div>
       </div>
+      {searching && (
+        <div className="logs-search">
+          <Icon name="search" size={14} className="logs-search-icon" />
+          <input
+            ref={input}
+            value={query}
+            placeholder="Search output"
+            spellCheck={false}
+            aria-label="Search output"
+            onChange={(e) => search({ query: e.target.value })}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                step(e.shiftKey ? -1 : 1);
+              } else if (e.key === "Escape") {
+                e.preventDefault();
+                e.stopPropagation();
+                close();
+              }
+            }}
+          />
+          <span className={cx("logs-search-count", active && !matches.length && "none")}>
+            {active ? (matches.length ? `${shown + 1} of ${matches.length}` : "No results") : ""}
+          </span>
+          <button
+            type="button"
+            className={cx("logs-toggle", caseSensitive && "is-on")}
+            aria-pressed={caseSensitive}
+            title="Match case"
+            onClick={() => search({ caseSensitive: !caseSensitive })}
+          >
+            Aa
+          </button>
+          <button
+            type="button"
+            className={cx("logs-toggle", onlyMatches && "is-on")}
+            aria-pressed={onlyMatches}
+            title="Show only matching lines"
+            onClick={() => search({ onlyMatches: !onlyMatches })}
+          >
+            <Icon name="filter" size={14} />
+          </button>
+          <span className="logs-search-sep" />
+          <Button variant="ghost" size="sm" icon="up" title="Previous match (⇧Enter)" disabled={!matches.length} onClick={() => step(-1)} />
+          <Button variant="ghost" size="sm" icon="down" title="Next match (Enter)" disabled={!matches.length} onClick={() => step(1)} />
+          <Button variant="ghost" size="sm" icon="close" title="Close search (Esc)" onClick={close} />
+        </div>
+      )}
       <div className="logs-body" ref={box} onScroll={onScroll}>
         {lines.length === 0 ? (
           <div className="logs-empty">No output yet. Start the dev server to see its logs here.</div>
+        ) : filtering && !matches.length ? (
+          <div className="logs-empty">No lines match “{query}”.</div>
         ) : (
-          lines.map((l, i) => (
-            <div key={i} className={cx("log-line", `log-${l.stream}`)}>
-              {stripAnsi(l.text) || " "}
-            </div>
-          ))
+          lines.map((l, i) => {
+            const first = firstMatch.get(i);
+            if (filtering && first === undefined) return null;
+            const text = texts[i];
+            // A level the line states beats the stream it came from: many tools log everything to stderr.
+            const tag = l.stream === "system" ? undefined : levels[i];
+            return (
+              <div key={i} className={cx("log-line", tag ? `log-level-${tag.level}` : `log-${l.stream}`)}>
+                {first === undefined
+                  ? tag
+                    ? [text.slice(0, tag.start), <span key="tag" className="log-tag">{text.slice(tag.start, tag.end)}</span>, text.slice(tag.end)]
+                    : text || " "
+                  : splitLine(text, matches, first).map((seg, k) =>
+                      seg.match === undefined ? (
+                        seg.text
+                      ) : (
+                        <mark key={k} className={cx("log-match", seg.match === shown && "current")}>
+                          {seg.text}
+                        </mark>
+                      )
+                    )}
+              </div>
+            );
+          })
         )}
       </div>
     </section>

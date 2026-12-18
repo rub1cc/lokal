@@ -30,6 +30,10 @@ const paths: Record<string, ReactNode> = {
     </>
   ),
   close: <path d="M5 5l10 10M15 5L5 15" />,
+  search: <path d="M8.75 14.5a5.75 5.75 0 1 0 0-11.5 5.75 5.75 0 0 0 0 11.5ZM13 13l3.5 3.5" />,
+  filter: <path d="M3.5 5h13M6 10h8M8.5 15h3" />,
+  up: <path d="M5 12.5l5-5 5 5" />,
+  down: <path d="M5 7.5l5 5 5-5" />,
   copy: (
     <>
       <rect x="7" y="7" width="9" height="9" rx="1.5" />

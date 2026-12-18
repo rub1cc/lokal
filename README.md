@@ -53,6 +53,10 @@ Inspired by [portless](https://github.com/vercel-labs/portless).
   your machine. Your system asks for permission when it changes.
 - **Dev servers**: start, stop and restart them from the window or the menu bar / tray, with live
   logs. Lokal sets `PORT`, replaces `{port}` in the command, and lets Vite accept the domain.
+- **Readable logs**: lines that state a level (`[DEBUG]`, `INFO:`, `WARNING`, `[ERROR]`, pino and
+  Python logging formats, …) are colored by it: debug and trace dimmed, warnings amber, errors red.
+- **Search the output**: press `⌘F` (`Ctrl+F` on Windows) in an app's output to highlight every match,
+  step through them with `Enter` / `Shift+Enter`, match case, or show only the matching lines.
 - **Forward-only apps**: leave the command empty to route a domain to a server you start yourself,
   such as Docker or a backend in another terminal.
 - **Folder detection**: choose a folder and Lokal detects the package manager and framework

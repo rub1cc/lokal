@@ -247,7 +247,41 @@ input[type="number"] { font-family: var(--mono); }
 .log-line { white-space: pre-wrap; word-break: break-word; }
 .log-stderr { color: #ff9592; }
 .log-system { color: var(--accent); }
+/* Log levels found in the line itself ([DEBUG], WARN:, …) */
+.log-level-trace { color: #6b6b6b; }
+.log-level-debug { color: #8f8f8f; }
+.log-level-trace .log-tag, .log-level-debug .log-tag { color: #b4a0f5; }
+.log-level-info .log-tag { color: var(--accent); }
+.log-level-warn { color: #f5c56b; }
+.log-level-warn .log-tag { color: #fbbf24; font-weight: 600; }
+.log-level-error { color: #ff9592; }
+.log-level-error .log-tag { color: #ff6b66; font-weight: 600; }
 .logs-empty { color: var(--faint); }
+.logs-tools .is-on { color: var(--fg); background: var(--raised); }
+
+/* Search bar under the Output header */
+.logs-search {
+  display: flex; align-items: center; gap: 4px; padding: 5px 8px 5px 12px;
+  border-bottom: 1px solid var(--line); background: #0a0a0a;
+}
+.logs-search-icon { color: var(--faint); flex-shrink: 0; }
+.logs-search input {
+  flex: 1; min-width: 0; height: 26px; padding: 0 6px; border: 0; background: transparent;
+  font: 12px var(--mono); color: var(--fg); box-shadow: none;
+}
+.logs-search input:hover, .logs-search input:focus { border: 0; outline: none; box-shadow: none; }
+.logs-search-count { font: 11.5px var(--mono); color: var(--faint); white-space: nowrap; padding: 0 6px; font-variant-numeric: tabular-nums; }
+.logs-search-count.none { color: #ff9592; }
+.logs-search-sep { width: 1px; height: 16px; background: var(--line); margin: 0 4px; }
+.logs-toggle {
+  height: 24px; min-width: 26px; padding: 0 6px; display: grid; place-items: center;
+  border: 1px solid transparent; border-radius: 6px; background: none; color: var(--faint);
+  font: 500 11.5px var(--sans, inherit); cursor: pointer;
+}
+.logs-toggle:hover { color: var(--fg); background: var(--raised); }
+.logs-toggle.is-on { color: var(--fg); background: var(--accent-soft); border-color: rgba(82, 168, 255, 0.35); }
+.log-match { background: rgba(250, 204, 21, 0.22); color: inherit; border-radius: 2px; box-shadow: 0 0 0 1px rgba(250, 204, 21, 0.25); }
+.log-match.current { background: #facc15; color: #0a0a0a; box-shadow: 0 0 0 1px #facc15; }
 
 /* ---------- pages ---------- */
 .page { flex: 1; min-height: 0; padding: 16px 32px 32px; overflow-y: auto; display: flex; flex-direction: column; gap: 24px; }
