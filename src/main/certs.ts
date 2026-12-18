@@ -95,7 +95,7 @@ export class CertificateAuthority {
         // Lokal 0.1.0 wrote "user@host" as a PrintableString, which Chrome refuses to parse
         // (ERR_SSL_SERVER_CERT_BAD_FORMAT). Replace such a CA and remember to untrust it.
         if (valid && !hasInvalidPrintableString(this.caCert)) return;
-        this.retire(this.caSha1);
+        this.retire();
       } catch {
         // Fall through and regenerate a broken CA.
       }
@@ -133,28 +133,43 @@ export class CertificateAuthority {
     fs.rmSync(path.join(this.dir, "hosts"), { recursive: true, force: true });
   }
 
-  private get retiredPath(): string {
-    return path.join(this.dir, "retired.json");
+  private get retiredDir(): string {
+    return path.join(this.dir, "retired");
   }
 
-  /** SHA-1 fingerprints of replaced CAs that may still sit in the OS trust store. */
-  get retiredSha1s(): string[] {
+  /** CAs that Lokal replaced and that may still sit in the OS trust store. */
+  get retired(): { sha1: string; pemPath: string }[] {
     try {
-      const list = JSON.parse(fs.readFileSync(this.retiredPath, "utf8"));
-      return Array.isArray(list) ? list.map(String) : [];
+      return fs
+        .readdirSync(this.retiredDir)
+        .filter((f) => f.endsWith(".pem"))
+        .map((f) => ({ sha1: f.slice(0, -4), pemPath: path.join(this.retiredDir, f) }));
     } catch {
       return [];
     }
   }
 
   clearRetired(): void {
-    fs.rmSync(this.retiredPath, { force: true });
+    fs.rmSync(this.retiredDir, { recursive: true, force: true });
   }
 
-  private retire(sha1: string): void {
-    const list = new Set(this.retiredSha1s);
-    list.add(sha1);
-    fs.writeFileSync(this.retiredPath, JSON.stringify([...list]));
+  /** Keep the current CA certificate (never its key) so it can be untrusted later. */
+  private retire(): void {
+    fs.mkdirSync(this.retiredDir, { recursive: true });
+    fs.writeFileSync(path.join(this.retiredDir, `${this.caSha1}.pem`), this.caPem);
+  }
+
+  /**
+   * Delete the CA key and every issued certificate, then create a fresh CA that
+   * nothing trusts yet. Call after removing the old CA from the trust store.
+   */
+  reset(): void {
+    for (const file of [this.caCertPath, this.caKeyPath, this.leafKeyPath]) fs.rmSync(file, { force: true });
+    fs.rmSync(path.join(this.dir, "hosts"), { recursive: true, force: true });
+    this.clearRetired();
+    this.contexts.clear();
+    this.loadOrCreateCa();
+    this.loadOrCreateLeafKey();
   }
 
   private loadOrCreateLeafKey(): void {

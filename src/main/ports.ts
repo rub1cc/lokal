@@ -1,6 +1,8 @@
+import * as fs from "node:fs";
 import * as net from "node:net";
 import type { ListeningPort } from "@shared/types";
 import { run } from "./elevate";
+import { isPortReachable } from "./proxy";
 
 /** Processes that usually are dev servers, listed first in scan results. */
 const DEV_COMMANDS = /^(node|bun|deno|python\d*|ruby|php|java|go|cargo|dotnet|uvicorn|gunicorn|rails|next-server|vite|esbuild|docker|com\.docker|beam|elixir)\b/i;
@@ -79,11 +81,45 @@ async function scanPosix(): Promise<ListeningPort[]> {
 
 /** TCP ports this machine listens on locally, dev-server-looking processes first. */
 export async function scanListeningPorts(exclude: { ports: number[]; pid: number }): Promise<ListeningPort[]> {
-  const ports = process.platform === "win32" ? await scanWindows() : await scanPosix();
-  return ports
+  const ports = (process.platform === "win32" ? await scanWindows() : await scanPosix())
     .filter((p) => p.port >= 1024 && !exclude.ports.includes(p.port) && p.pid !== exclude.pid)
     .map((p) => ({ ...p, dev: DEV_COMMANDS.test(p.command ?? "") }))
     .sort((a, b) => Number(b.dev) - Number(a.dev) || a.port - b.port);
+  const cwds = await processCwds(ports.filter((p) => p.dev && p.pid).map((p) => p.pid!));
+  return ports.map((p) => (p.pid && cwds.has(p.pid) ? { ...p, cwd: cwds.get(p.pid) } : p));
+}
+
+/** Parse `lsof -a -d cwd -F pn` output into pid → working directory. */
+export function parseLsofCwd(output: string): Map<number, string> {
+  const result = new Map<number, string>();
+  let pid: number | undefined;
+  for (const line of output.split("\n")) {
+    if (line[0] === "p") pid = Number(line.slice(1));
+    else if (line[0] === "n" && pid !== undefined) result.set(pid, line.slice(1));
+  }
+  return result;
+}
+
+/** Working directories of processes, which usually name the project they serve. Not available on Windows. */
+async function processCwds(pids: number[]): Promise<Map<number, string>> {
+  const unique = [...new Set(pids)];
+  if (unique.length === 0 || process.platform === "win32") return new Map();
+  if (process.platform === "linux") {
+    const result = new Map<number, string>();
+    for (const pid of unique) {
+      try {
+        result.set(pid, fs.readlinkSync(`/proc/${pid}/cwd`));
+      } catch {
+        // Another user's process.
+      }
+    }
+    return result;
+  }
+  const { stdout } = await run("lsof", ["-a", "-d", "cwd", "-F", "pn", "-p", unique.join(",")]);
+  const result = parseLsofCwd(stdout);
+  // A daemon started from / says nothing about a project.
+  for (const [pid, cwd] of result) if (cwd === "/") result.delete(pid);
+  return result;
 }
 
 function isPortFree(port: number): Promise<boolean> {
@@ -94,13 +130,24 @@ function isPortFree(port: number): Promise<boolean> {
   });
 }
 
-/** A free port in 3000–3999 (then 4000–4999) that no project uses yet. */
-export async function suggestPort(taken: number[]): Promise<number> {
-  for (let port = 3000; port < 5000; port++) {
-    if (taken.includes(port)) continue;
-    if (await isPortFree(port)) return port;
+const AUTO_PORT_MIN = 4000;
+const AUTO_PORT_MAX = 4999;
+
+/**
+ * A random free port in 4000–4999 that no app uses yet. Random rather than
+ * sequential so two apps created close together rarely collide.
+ */
+export async function pickFreePort(taken: number[]): Promise<number> {
+  const candidates: number[] = [];
+  for (let port = AUTO_PORT_MIN; port <= AUTO_PORT_MAX; port++) if (!taken.includes(port)) candidates.push(port);
+  for (let i = candidates.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [candidates[i], candidates[j]] = [candidates[j], candidates[i]];
   }
-  return 5173;
+  for (const port of candidates) {
+    if ((await isPortFree(port)) && !(await isPortReachable(port, 200))) return port;
+  }
+  throw new Error("No free port between 4000 and 4999");
 }
 
 /** A short name for a process: the script for interpreters (node portless → "portless"). */

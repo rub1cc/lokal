@@ -6,11 +6,11 @@ import { Button } from "../ui";
 export function DiscoverView({
   state,
   onForward,
-  onOpenProject,
+  onOpenApp,
 }: {
   state: AppState;
   onForward: (port: number, command?: string) => void;
-  onOpenProject: (id: string) => void;
+  onOpenApp: (id: string) => void;
 }) {
   const [ports, setPorts] = useState<ListeningPort[] | null>(null);
   const [loading, setLoading] = useState(false);
@@ -31,7 +31,7 @@ export function DiscoverView({
     return () => clearInterval(t);
   }, [scan]);
 
-  const visible = ports?.filter((p) => showAll || p.dev || p.projectId) ?? null;
+  const visible = ports?.filter((p) => showAll || p.dev || p.appId) ?? null;
   const hidden = (ports?.length ?? 0) - (visible?.length ?? 0);
 
   return (
@@ -68,7 +68,7 @@ export function DiscoverView({
           </thead>
           <tbody>
             {visible.map((p) => {
-              const project = state.projects.find((x) => x.id === p.projectId);
+              const project = state.apps.find((x) => x.id === p.appId);
               return (
                 <tr key={p.port}>
                   <td className="mono strong">{p.port}</td>
@@ -76,7 +76,7 @@ export function DiscoverView({
                   <td className="mono muted">{p.pid ?? "—"}</td>
                   <td className="cell-actions">
                     {project ? (
-                      <button className="link" onClick={() => onOpenProject(project.id)}>
+                      <button className="link" onClick={() => onOpenApp(project.id)}>
                         {project.domains[0]} →
                       </button>
                     ) : (

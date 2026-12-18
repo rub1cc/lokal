@@ -9,6 +9,7 @@ export function SettingsView({ state, notify }: { state: AppState; notify: Notif
   const [httpPort, setHttpPort] = useState(String(settings.httpPort));
   const [httpsPort, setHttpsPort] = useState(String(settings.httpsPort));
   const [busy, setBusy] = useState<string | null>(null);
+  const [confirmRemove, setConfirmRemove] = useState(false);
 
   const update = async (patch: Partial<Settings>) => {
     setBusy("settings");
@@ -101,10 +102,43 @@ export function SettingsView({ state, notify }: { state: AppState; notify: Notif
           <Button size="sm" variant="ghost" onClick={() => void api.openPath(system.caPath.replace(/[/\\][^/\\]+$/, ""))}>
             Show files
           </Button>
+          {!confirmRemove && (
+            <Button size="sm" variant="danger" icon="trash" onClick={() => setConfirmRemove(true)} disabled={busy !== null}>
+              Remove certificate
+            </Button>
+          )}
         </div>
+        {confirmRemove && (
+          <div className="confirm-box">
+            <p>
+              <strong>Remove the Lokal certificate from this computer?</strong> Lokal takes it out of your system's
+              trusted certificates and deletes its private key. HTTPS on your domains shows browser warnings until you
+              trust a new one, or turn HTTPS off above.
+            </p>
+            <div className="confirm-actions">
+              <Button size="sm" variant="ghost" onClick={() => setConfirmRemove(false)} disabled={busy !== null}>
+                Cancel
+              </Button>
+              <Button
+                size="sm"
+                variant="danger"
+                icon="trash"
+                disabled={busy !== null}
+                onClick={() =>
+                  void action("remove", api.removeCa, "Certificate removed and its key deleted").then(() =>
+                    setConfirmRemove(false)
+                  )
+                }
+              >
+                {busy === "remove" ? "Removing…" : "Remove"}
+              </Button>
+            </div>
+          </div>
+        )}
         <p className="hint">
-          Lokal creates its own certificate authority on this machine and issues a certificate per domain. Firefox keeps
-          its own store: import <code>{system.caPath}</code> there, or set <code>security.enterprise_roots.enabled</code>.
+          Lokal creates its own certificate authority on this machine and issues a certificate per domain. Remove it
+          before uninstalling Lokal. Firefox keeps its own store: import <code>{system.caPath}</code> there, or set{" "}
+          <code>security.enterprise_roots.enabled</code>.
         </p>
       </section>
 
@@ -119,7 +153,7 @@ export function SettingsView({ state, notify }: { state: AppState; notify: Notif
         </div>
         <Toggle
           label="Update automatically"
-          hint={<>Write project domains to <code>{system.hostsPath}</code> when they change. Needs your password each time.</>}
+          hint={<>Write app domains to <code>{system.hostsPath}</code> when they change. Needs your password each time.</>}
           checked={settings.autoSyncHosts}
           onChange={(autoSyncHosts) => void update({ autoSyncHosts })}
           disabled={busy !== null}

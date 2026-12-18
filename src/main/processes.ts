@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
 import * as fs from "node:fs";
-import type { LogLine, Project, ProjectRuntime } from "@shared/types";
+import type { AppRuntime, AppView, LogLine } from "@shared/types";
 import { run } from "./elevate";
 import { isPortReachable } from "./proxy";
 import { shellEnv } from "./shell-env";
@@ -22,14 +22,14 @@ export declare interface ProcessManager {
 
 export class ProcessManager extends EventEmitter {
   private managed = new Map<string, Managed>();
-  private runtime = new Map<string, ProjectRuntime>();
+  private runtime = new Map<string, AppRuntime>();
   private logs = new Map<string, LogLine[]>();
 
-  getRuntime(id: string): ProjectRuntime {
+  getRuntime(id: string): AppRuntime {
     return this.runtime.get(id) ?? { id, status: "stopped", reachable: false };
   }
 
-  allRuntime(ids: string[]): Record<string, ProjectRuntime> {
+  allRuntime(ids: string[]): Record<string, AppRuntime> {
     return Object.fromEntries(ids.map((id) => [id, this.getRuntime(id)]));
   }
 
@@ -45,7 +45,7 @@ export class ProcessManager extends EventEmitter {
     return this.managed.has(id);
   }
 
-  private setRuntime(id: string, patch: Partial<ProjectRuntime>): void {
+  private setRuntime(id: string, patch: Partial<AppRuntime>): void {
     const next = { ...this.getRuntime(id), ...patch, id };
     this.runtime.set(id, next);
     this.emit("change");
@@ -57,7 +57,7 @@ export class ProcessManager extends EventEmitter {
   }
 
   private log(projectId: string, stream: LogLine["stream"], text: string): void {
-    const line: LogLine = { projectId, stream, text, time: Date.now() };
+    const line: LogLine = { appId: projectId, stream, text, time: Date.now() };
     let list = this.logs.get(projectId);
     if (!list) this.logs.set(projectId, (list = []));
     list.push(line);
@@ -72,13 +72,13 @@ export class ProcessManager extends EventEmitter {
     for (const line of lines) this.log(projectId, stream, line);
   }
 
-  async start(project: Project, publicUrl: string): Promise<void> {
-    if (!project.command.trim()) throw new Error("This project has no start command (forward-only).");
+  async start(project: AppView, publicUrl: string): Promise<void> {
+    if (!project.command.trim()) throw new Error("This app has no start command (forward-only).");
     if (this.managed.has(project.id)) return;
     if (project.cwd && !fs.existsSync(project.cwd)) throw new Error(`Folder not found: ${project.cwd}`);
     if (await isPortReachable(project.port)) {
       throw new Error(
-        `Port ${project.port} is already in use. Stop whatever is using it, or change this project's port.`
+        `Port ${project.port} is already in use. Stop whatever is using it, or change this app's port.`
       );
     }
 

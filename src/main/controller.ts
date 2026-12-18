@@ -3,7 +3,10 @@ import { EventEmitter } from "node:events";
 import * as path from "node:path";
 import type {
   ActionResult,
+  App,
+  AppInput,
   AppState,
+  AppView,
   ListeningPort,
   LogLine,
   Project,
@@ -13,14 +16,15 @@ import type {
   SystemStatus,
 } from "@shared/types";
 import { normalizeDomain, validateDomain } from "@shared/domains";
+import { viewApps } from "@shared/model";
 import { CertificateAuthority } from "./certs";
 import { runElevated } from "./elevate";
 import { HOSTS_PATH, hostsStatus, syncHosts } from "./hosts";
-import { describePortOwner, scanListeningPorts, suggestPort } from "./ports";
+import { describePortOwner, pickFreePort, scanListeningPorts } from "./ports";
 import { ProcessManager } from "./processes";
 import { isPortReachable, ProxyServer, type Route } from "./proxy";
 import { Store } from "./store";
-import { isCaTrusted, trustCa } from "./trust";
+import { isCaTrusted, trustCa, untrustCa } from "./trust";
 
 const REACHABILITY_INTERVAL_MS = 2500;
 
@@ -74,10 +78,8 @@ export class Controller extends EventEmitter {
 
   async init(): Promise<void> {
     await Promise.all([this.startProxy(), this.refreshSystem()]);
-    for (const project of this.store.projects) {
-      if (project.autoStart && project.command) {
-        this.processes.start(project, this.publicUrl(project)).catch(() => {});
-      }
+    for (const app of this.store.apps) {
+      if (app.autoStart && app.command) void this.startApp(app.id);
     }
     this.poller = setInterval(() => void this.pollReachability(), REACHABILITY_INTERVAL_MS);
     void this.pollReachability();
@@ -92,10 +94,11 @@ export class Controller extends EventEmitter {
   // ---------- state ----------
 
   getState(): AppState {
-    const projects = this.store.projects;
+    const { projects } = this.store;
     return {
       projects,
-      runtime: this.processes.allRuntime(projects.map((p) => p.id)),
+      apps: this.views(),
+      runtime: this.processes.allRuntime(this.store.apps.map((a) => a.id)),
       settings: this.store.settings,
       proxy: this.proxyStatus,
       system: this.system,
@@ -110,8 +113,17 @@ export class Controller extends EventEmitter {
     }, 30);
   }
 
-  publicUrl(project: Project): string {
-    const domain = project.domains[0] ?? "localhost";
+  /** Apps with their hostnames resolved against their project's domain. */
+  views(): AppView[] {
+    return viewApps(this.store.apps, this.store.projects);
+  }
+
+  view(id: string): AppView | undefined {
+    return this.views().find((a) => a.id === id);
+  }
+
+  publicUrl(app: AppView): string {
+    const domain = app.domains[0] ?? "localhost";
     const { httpsPort, httpPort } = this.proxyStatus;
     if (this.proxyStatus.tls && httpsPort) return `https://${domain}${httpsPort === 443 ? "" : `:${httpsPort}`}`;
     return `http://${domain}${!httpPort || httpPort === 80 ? "" : `:${httpPort}`}`;
@@ -119,29 +131,29 @@ export class Controller extends EventEmitter {
 
   private rebuildRoutes(): void {
     this.routes.clear();
-    for (const p of this.store.projects) {
+    for (const app of this.views()) {
       const route: Route = {
-        projectId: p.id,
-        name: p.name,
-        port: p.port,
-        rewriteHost: p.rewriteHost,
-        managed: Boolean(p.command),
+        appId: app.id,
+        name: app.name,
+        port: app.port,
+        rewriteHost: app.rewriteHost,
+        managed: Boolean(app.command),
       };
-      for (const d of p.domains) this.routes.set(d, route);
+      for (const d of app.domains) this.routes.set(d, route);
     }
   }
 
   private allDomains(): string[] {
-    return this.store.projects.flatMap((p) => p.domains);
+    return this.views().flatMap((a) => a.domains);
   }
 
   private async pollReachability(): Promise<void> {
     await Promise.all(
-      this.store.projects.map(async (p) => {
-        const runtime = this.processes.getRuntime(p.id);
+      this.store.apps.map(async (a) => {
+        const runtime = this.processes.getRuntime(a.id);
         // A starting process reports readiness itself.
         if (runtime.status === "starting" || runtime.status === "stopping") return;
-        this.processes.setReachable(p.id, await isPortReachable(p.port, 400));
+        this.processes.setReachable(a.id, await isPortReachable(a.port, 400));
       })
     );
   }
@@ -215,6 +227,24 @@ export class Controller extends EventEmitter {
     }
   }
 
+  /**
+   * Remove the CA from the OS trust store and delete its key. A fresh, untrusted CA
+   * takes its place so HTTPS keeps serving (with browser warnings) until trusted again.
+   */
+  async removeCa(): Promise<ActionResult> {
+    try {
+      await untrustCa(this.ca);
+    } catch (err) {
+      await this.refreshSystem();
+      return { ok: false, error: message(err) };
+    }
+    this.ca.reset();
+    // The proxy caches the default certificate, so restart it on the new CA.
+    const proxy = await this.startProxy();
+    await this.refreshSystem();
+    return { ok: true, warning: proxy.ok ? proxy.warning : proxy.error };
+  }
+
   async syncHosts(): Promise<ActionResult> {
     try {
       await syncHosts(this.allDomains(), this.dataDir);
@@ -252,30 +282,114 @@ export class Controller extends EventEmitter {
 
   // ---------- projects ----------
 
-  validate(input: ProjectInput): { project?: Project; error?: string } {
+  async saveProject(input: ProjectInput): Promise<ActionResult & { project?: Project }> {
+    const name = input.name.trim();
+    if (!name) return { ok: false, error: "Name is required" };
+    const domain = normalizeDomain(input.domain);
+    const domainError = validateDomain(domain);
+    if (domainError) return { ok: false, error: domainError };
+    const clash = this.store.projects.find((p) => p.id !== input.id && p.domain === domain);
+    if (clash) return { ok: false, error: `${domain} is already the domain of ${clash.name}` };
+
+    const project: Project = { id: input.id ?? randomUUID(), name, domain };
+    const previous = this.store.projects.find((p) => p.id === project.id);
+    // Moving a project moves its apps; make sure none of their new names is taken.
+    if (previous && previous.domain !== domain) {
+      const moved = viewApps(
+        this.store.apps.filter((a) => a.projectId === project.id),
+        [project]
+      ).flatMap((a) => a.domains);
+      const others = new Set(this.views().filter((a) => a.projectId !== project.id).flatMap((a) => a.domains));
+      const taken = moved.find((d) => others.has(d));
+      if (taken) return { ok: false, error: `${taken} is already used by another app` };
+    }
+
+    this.store.upsertProject(project);
+    const warning = previous?.domain !== domain ? await this.afterDomainsChanged() : undefined;
+    this.scheduleEmit();
+    return { ok: true, project, warning };
+  }
+
+  async deleteProject(id: string): Promise<ActionResult> {
+    const apps = this.store.apps.filter((a) => a.projectId === id);
+    await Promise.all(apps.map((a) => this.processes.stop(a.id)));
+    for (const a of apps) this.processes.clearLogs(a.id);
+    this.store.deleteProject(id);
+    const warning = await this.afterDomainsChanged();
+    this.scheduleEmit();
+    return { ok: true, warning };
+  }
+
+  async startProject(id: string): Promise<ActionResult> {
+    const apps = this.store.apps.filter((a) => a.projectId === id && a.command && !this.processes.isRunning(a.id));
+    const errors: string[] = [];
+    for (const app of apps) {
+      const result = await this.startApp(app.id);
+      if (!result.ok) errors.push(`${app.name}: ${result.error}`);
+    }
+    return errors.length ? { ok: false, error: errors.join(" ") } : { ok: true };
+  }
+
+  async stopProject(id: string): Promise<ActionResult> {
+    await Promise.all(this.store.apps.filter((a) => a.projectId === id).map((a) => this.processes.stop(a.id)));
+    return { ok: true };
+  }
+
+  // ---------- apps ----------
+
+  private takenPorts(exceptAppId?: string): number[] {
+    const own = [this.proxyStatus.httpPort, this.proxyStatus.httpsPort].filter((p): p is number => Boolean(p));
+    return [...own, ...this.store.apps.filter((a) => a.id !== exceptAppId).map((a) => a.port)];
+  }
+
+  async validateApp(input: AppInput): Promise<{ app?: App; error?: string }> {
     const name = input.name.trim();
     if (!name) return { error: "Name is required" };
-    const domains = [...new Set(input.domains.map(normalizeDomain).filter(Boolean))];
-    if (domains.length === 0) return { error: "Add at least one domain" };
-    for (const d of domains) {
+    const project = this.store.projects.find((p) => p.id === input.projectId);
+    if (!project) return { error: "Choose a project" };
+
+    const subdomain = input.subdomain.trim().toLowerCase().replace(/^\.+|\.+$/g, "");
+    const aliases = [...new Set(input.aliases.map(normalizeDomain).filter(Boolean))];
+    const draft = { ...input, subdomain, aliases } as App;
+    const [view] = viewApps([draft], [project]);
+    const others = this.views().filter((a) => a.id !== input.id);
+    for (const d of view.domains) {
       const err = validateDomain(d);
       if (err) return { error: err };
-      const owner = this.store.projects.find((p) => p.id !== input.id && p.domains.includes(d));
+      const owner = others.find((a) => a.domains.includes(d));
       if (owner) return { error: `${d} is already used by ${owner.name}` };
     }
-    const port = Math.trunc(Number(input.port));
-    if (!Number.isFinite(port) || port < 1 || port > 65535) return { error: "Port must be between 1 and 65535" };
-    const { httpPort, httpsPort } = this.proxyStatus;
-    if (port === httpPort || port === httpsPort) return { error: `Port ${port} is used by the Lokal proxy` };
+
+    let port: number;
+    let autoPort: boolean;
+    const previous = this.store.apps.find((a) => a.id === input.id);
+    if (input.port === null) {
+      autoPort = true;
+      // Keep the port an auto app already has, so its URL keeps pointing at the same server.
+      port = previous?.autoPort ? previous.port : await pickFreePort(this.takenPorts(input.id));
+    } else {
+      autoPort = false;
+      port = Math.trunc(Number(input.port));
+      if (!Number.isFinite(port) || port < 1 || port > 65535) return { error: "Port must be between 1 and 65535" };
+      if (port === this.proxyStatus.httpPort || port === this.proxyStatus.httpsPort) {
+        return { error: `Port ${port} is used by the Lokal proxy` };
+      }
+      const portOwner = this.store.apps.find((a) => a.id !== input.id && a.port === port);
+      if (portOwner) return { error: `Port ${port} is already used by ${portOwner.name}` };
+    }
+
     const command = input.command.trim();
-    if (command && !input.cwd.trim()) return { error: "Choose the project folder to run the command in" };
+    if (command && !input.cwd.trim()) return { error: "Choose the folder to run the command in" };
 
     return {
-      project: {
+      app: {
         id: input.id ?? randomUUID(),
+        projectId: project.id,
         name,
-        domains,
+        subdomain,
+        aliases,
         port,
+        autoPort,
         cwd: input.cwd.trim(),
         command,
         env: Object.fromEntries(
@@ -289,50 +403,64 @@ export class Controller extends EventEmitter {
     };
   }
 
-  async saveProject(input: ProjectInput): Promise<ActionResult & { project?: Project }> {
-    const { project, error } = this.validate(input);
-    if (!project) return { ok: false, error };
-    const previous = this.store.projects.find((p) => p.id === project.id);
-    this.store.upsertProject(project);
-    const domainsChanged = !previous || previous.domains.join() !== project.domains.join();
+  async saveApp(input: AppInput): Promise<ActionResult & { app?: App }> {
+    let result: { app?: App; error?: string };
+    try {
+      result = await this.validateApp(input);
+    } catch (err) {
+      return { ok: false, error: message(err) };
+    }
+    const { app, error } = result;
+    if (!app) return { ok: false, error };
+    const before = this.view(app.id);
+    this.store.upsertApp(app);
+    const after = this.view(app.id)!;
     let warning: string | undefined;
-    if (domainsChanged) warning = await this.afterDomainsChanged();
+    if (!before || before.domains.join() !== after.domains.join()) warning = await this.afterDomainsChanged();
     else this.rebuildRoutes();
-    if (previous && this.processes.isRunning(project.id) && (previous.port !== project.port || previous.command !== project.command)) {
+    if (before && this.processes.isRunning(app.id) && (before.port !== app.port || before.command !== app.command)) {
       warning = [warning, "Restart the dev server to apply the new port or command."].filter(Boolean).join(" ");
     }
     this.scheduleEmit();
-    return { ok: true, project, warning };
+    return { ok: true, app, warning };
   }
 
-  async deleteProject(id: string): Promise<ActionResult> {
+  async deleteApp(id: string): Promise<ActionResult> {
     await this.processes.stop(id);
     this.processes.clearLogs(id);
-    this.store.deleteProject(id);
+    this.store.deleteApp(id);
     const warning = await this.afterDomainsChanged();
     this.scheduleEmit();
     return { ok: true, warning };
   }
 
-  async startProject(id: string): Promise<ActionResult> {
-    const project = this.store.projects.find((p) => p.id === id);
-    if (!project) return { ok: false, error: "Project not found" };
+  async startApp(id: string): Promise<ActionResult> {
+    let app = this.store.apps.find((a) => a.id === id);
+    if (!app) return { ok: false, error: "App not found" };
     try {
-      await this.processes.start(project, this.publicUrl(project));
+      // An auto port someone else took since: move to a free one instead of failing.
+      if (app.autoPort && app.command && !this.processes.isRunning(id) && (await isPortReachable(app.port, 300))) {
+        app = { ...app, port: await pickFreePort(this.takenPorts(id)) };
+        this.store.upsertApp(app);
+        this.rebuildRoutes();
+        this.scheduleEmit();
+      }
+      const view = this.view(id)!;
+      await this.processes.start(view, this.publicUrl(view));
       return { ok: true };
     } catch (err) {
       return { ok: false, error: message(err) };
     }
   }
 
-  async stopProject(id: string): Promise<ActionResult> {
+  async stopApp(id: string): Promise<ActionResult> {
     await this.processes.stop(id);
     return { ok: true };
   }
 
-  async restartProject(id: string): Promise<ActionResult> {
+  async restartApp(id: string): Promise<ActionResult> {
     await this.processes.stop(id);
-    return this.startProject(id);
+    return this.startApp(id);
   }
 
   async updateSettings(patch: Partial<Settings>): Promise<ActionResult> {
@@ -353,11 +481,8 @@ export class Controller extends EventEmitter {
     const ports = await scanListeningPorts({ ports: own, pid: process.pid });
     return ports.map((p) => ({
       ...p,
-      projectId: this.store.projects.find((proj) => proj.port === p.port)?.id,
+      appId: this.store.apps.find((a) => a.port === p.port)?.id,
     }));
   }
 
-  suggestPort(): Promise<number> {
-    return suggestPort(this.store.projects.map((p) => p.port));
-  }
 }

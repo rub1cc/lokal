@@ -4,7 +4,7 @@ import * as path from "node:path";
 import { describe, expect, it } from "vitest";
 import { domainWarning, normalizeDomain, validateDomain } from "@shared/domains";
 import { readManagedDomains, renderHosts } from "../src/main/hosts";
-import { detectProject } from "../src/main/detect";
+import { detectApp } from "../src/main/detect";
 import { parseLsof, parseNetstat, pidFromNetstat, processName } from "../src/main/ports";
 import { isLoopback } from "../src/main/proxy";
 
@@ -69,9 +69,8 @@ describe("project detection", () => {
     const dir = tmp();
     fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "@acme/Shop", scripts: { dev: "vite" } }));
     fs.writeFileSync(path.join(dir, "pnpm-lock.yaml"), "");
-    expect(detectProject(dir)).toEqual({
+    expect(detectApp(dir)).toEqual({
       name: "shop",
-      domain: "shop.test",
       command: "pnpm dev --port {port} --strictPort",
       framework: "Vite",
     });
@@ -80,19 +79,19 @@ describe("project detection", () => {
   it("relies on PORT for Next.js with npm", () => {
     const dir = tmp();
     fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "web", scripts: { dev: "next dev --turbopack" } }));
-    expect(detectProject(dir)).toMatchObject({ command: "npm run dev", framework: "Next.js" });
+    expect(detectApp(dir)).toMatchObject({ command: "npm run dev", framework: "Next.js" });
   });
 
   it("passes npm args after --", () => {
     const dir = tmp();
     fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "site", scripts: { dev: "astro dev" } }));
-    expect(detectProject(dir).command).toBe("npm run dev -- --port {port}");
+    expect(detectApp(dir).command).toBe("npm run dev -- --port {port}");
   });
 
   it("detects Django", () => {
     const dir = tmp();
     fs.writeFileSync(path.join(dir, "manage.py"), "");
-    expect(detectProject(dir).command).toBe("python manage.py runserver {port}");
+    expect(detectApp(dir).command).toBe("python manage.py runserver {port}");
   });
 });
 
@@ -147,5 +146,16 @@ describe("port owner lookup", () => {
   it("accepts only loopback peers", () => {
     for (const a of ["127.0.0.1", "127.8.9.1", "::1", "::ffff:127.0.0.1"]) expect(isLoopback(a)).toBe(true);
     for (const a of ["192.168.1.4", "::ffff:10.0.0.2", "fe80::1", undefined]) expect(isLoopback(a)).toBe(false);
+  });
+});
+
+describe("process folders", () => {
+  it("parses lsof cwd output", async () => {
+    const { parseLsofCwd } = await import("../src/main/ports");
+    const out = "p101\nfcwd\nn/Users/me/code/shop\np202\nfcwd\nn/srv/api\n";
+    expect([...parseLsofCwd(out)]).toEqual([
+      [101, "/Users/me/code/shop"],
+      [202, "/srv/api"],
+    ]);
   });
 });

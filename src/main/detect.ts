@@ -1,6 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { ProjectDetection } from "@shared/types";
+import type { AppDetection } from "@shared/types";
 
 type PackageManager = "npm" | "pnpm" | "yarn" | "bun";
 
@@ -47,7 +47,7 @@ function runScript(pm: PackageManager, script: string, args: string): string {
   return pm === "npm" ? `${base} -- ${args}` : `${base} ${args}`;
 }
 
-export function detectProject(dir: string): ProjectDetection {
+export function detectApp(dir: string): AppDetection {
   const folder = path.basename(dir);
   const has = (file: string) => fs.existsSync(path.join(dir, file));
 
@@ -63,19 +63,19 @@ export function detectProject(dir: string): ProjectDetection {
     const scripts = (pkg.scripts ?? {}) as Record<string, string>;
     const scriptName = ["dev", "start", "serve", "develop"].find((s) => scripts[s]);
     const pm = packageManager(dir, pkg);
-    if (!scriptName) return { name, domain: `${name}.test`, command: "" };
+    if (!scriptName) return { name, command: "" };
     const script = scripts[scriptName];
 
     const flagged = PORT_FLAG_FRAMEWORKS.find((f) => f.pattern.test(script));
     if (flagged) {
-      return { name, domain: `${name}.test`, command: runScript(pm, scriptName, flagged.flag), framework: flagged.name };
+      return { name, command: runScript(pm, scriptName, flagged.flag), framework: flagged.name };
     }
     const envBased = ENV_PORT_FRAMEWORKS.find((f) => f.pattern.test(script));
-    return { name, domain: `${name}.test`, command: runScript(pm, scriptName, ""), framework: envBased?.name };
+    return { name, command: runScript(pm, scriptName, ""), framework: envBased?.name };
   }
 
   const name = slugify(folder);
-  const base = { name, domain: `${name}.test` };
+  const base = { name };
   if (has("manage.py")) return { ...base, command: "python manage.py runserver {port}", framework: "Django" };
   if (has("artisan")) return { ...base, command: "php artisan serve --port={port}", framework: "Laravel" };
   if (has("bin/rails")) return { ...base, command: "bin/rails server -p {port}", framework: "Rails" };

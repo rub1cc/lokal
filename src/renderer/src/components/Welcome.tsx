@@ -7,16 +7,17 @@ export function Welcome({ state, onCreate, onDiscover }: { state: AppState; onCr
     <div className="page welcome">
       <h1>Every project gets its own domain.</h1>
       <p className="lede">
-        Lokal runs one local proxy and routes each domain to its dev server, so <code>{scheme}://project1.test</code>{" "}
-        and <code>{scheme}://project2.test</code> work side by side without port numbers.
+        Lokal runs one local proxy and routes each domain to its dev server, so <code>{scheme}://acme.test</code>{" "}
+        and <code>{scheme}://api.acme.test</code> work side by side without port numbers.
       </p>
       <ol className="steps">
         <li>
-          <strong>Add a project.</strong> Pick its folder; Lokal detects the framework and start command.
+          <strong>Create a project</strong> with a domain, like <code>acme.test</code>, or a real-looking
+          one such as <code>acme.com</code>.
         </li>
         <li>
-          <strong>Choose a domain and port.</strong> Any name works: <code>shop.test</code>, <code>api.shop.test</code>,
-          even <code>myapp.com</code>.
+          <strong>Add its apps.</strong> An app named <code>api</code> gets <code>api.acme.test</code>. Pick its
+          folder and Lokal detects the start command; leave the port empty and Lokal picks a free one.
         </li>
         <li>
           <strong>Start it here</strong>, or run it yourself and let Lokal forward the domain.

@@ -18,6 +18,8 @@
     "dist:linux": "electron-vite build && electron-builder --linux"
   },
   "dependencies": {
+    "@fontsource-variable/geist": "^5.3.1",
+    "@fontsource-variable/geist-mono": "^5.3.1",
     "@vscode/sudo-prompt": "^9.3.2",
     "node-forge": "^1.4.5"
   },

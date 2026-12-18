@@ -1,12 +1,27 @@
-/** A local site: one or more hostnames routed to a dev server port. */
+/** A group of apps that share a base domain, such as project1 → project1.com. */
 export interface Project {
   id: string;
   name: string;
-  /** Hostnames served by this project. The first one is the primary URL. */
-  domains: string[];
+  /** Base domain. Apps live on it or on subdomains of it. */
+  domain: string;
+}
+
+export type ProjectInput = Omit<Project, "id"> & { id?: string };
+
+/** A dev server or forward inside a project, routed to one local port. */
+export interface App {
+  id: string;
+  projectId: string;
+  name: string;
+  /** Label(s) in front of the project domain: "api" → api.project1.com. Empty means the project domain itself. */
+  subdomain: string;
+  /** Extra full hostnames, outside the project domain if needed. */
+  aliases: string[];
   /** Port the dev server listens on (upstream of the proxy). */
   port: number;
-  /** Working directory for `command`. Empty for forward-only projects. */
+  /** Lokal picked the port; it may pick another if this one is taken. */
+  autoPort: boolean;
+  /** Working directory for `command`. Empty for forward-only apps. */
   cwd: string;
   /**
    * Shell command that starts the dev server. Empty means forward-only:
@@ -22,13 +37,17 @@ export interface Project {
   autoStart: boolean;
 }
 
-export type ProjectInput = Omit<Project, "id"> & { id?: string };
+/** `port: null` asks Lokal to pick a free port. */
+export type AppInput = Omit<App, "id" | "port" | "autoPort"> & { id?: string; port: number | null };
+
+/** An app with its hostnames resolved against its project's domain. */
+export type AppView = App & { domains: string[] };
 
 export type ProcessStatus = "stopped" | "starting" | "running" | "crashed" | "stopping";
 
-export interface ProjectRuntime {
+export interface AppRuntime {
   id: string;
-  /** Status of the managed process. Forward-only projects are always "stopped". */
+  /** Status of the managed process. Forward-only apps are always "stopped". */
   status: ProcessStatus;
   pid?: number;
   exitCode?: number | null;
@@ -71,14 +90,15 @@ export interface SystemStatus {
 
 export interface AppState {
   projects: Project[];
-  runtime: Record<string, ProjectRuntime>;
+  apps: AppView[];
+  runtime: Record<string, AppRuntime>;
   settings: Settings;
   proxy: ProxyStatus;
   system: SystemStatus;
 }
 
 export interface LogLine {
-  projectId: string;
+  appId: string;
   stream: "stdout" | "stderr" | "system";
   text: string;
   time: number;
@@ -89,16 +109,17 @@ export interface ListeningPort {
   port: number;
   pid?: number;
   command?: string;
-  /** Project already routed to this port, if any. */
-  projectId?: string;
+  /** App already routed to this port, if any. */
+  appId?: string;
   /** The process looks like a dev server (node, bun, python, ...). */
   dev?: boolean;
+  /** Working directory of a dev server process, when the OS reports it. */
+  cwd?: string;
 }
 
-/** Suggested project values derived from a folder. */
-export interface ProjectDetection {
+/** Suggested app values derived from a folder. */
+export interface AppDetection {
   name: string;
-  domain: string;
   command: string;
   framework?: string;
 }
@@ -115,18 +136,26 @@ export interface LokalApi {
   getState(): Promise<AppState>;
   onState(listener: (state: AppState) => void): () => void;
   onLog(listener: (line: LogLine) => void): () => void;
-  getLogs(projectId: string): Promise<LogLine[]>;
-  clearLogs(projectId: string): Promise<void>;
+  getLogs(appId: string): Promise<LogLine[]>;
+  clearLogs(appId: string): Promise<void>;
 
   saveProject(input: ProjectInput): Promise<ActionResult & { project?: Project }>;
+  /** Deletes the project and every app in it. */
   deleteProject(id: string): Promise<ActionResult>;
   startProject(id: string): Promise<ActionResult>;
   stopProject(id: string): Promise<ActionResult>;
-  restartProject(id: string): Promise<ActionResult>;
+
+  saveApp(input: AppInput): Promise<ActionResult & { app?: App }>;
+  deleteApp(id: string): Promise<ActionResult>;
+  startApp(id: string): Promise<ActionResult>;
+  stopApp(id: string): Promise<ActionResult>;
+  restartApp(id: string): Promise<ActionResult>;
 
   updateSettings(patch: Partial<Settings>): Promise<ActionResult>;
   restartProxy(): Promise<ActionResult>;
   trustCa(): Promise<ActionResult>;
+  /** Remove the CA from the OS trust store and delete its private key. */
+  removeCa(): Promise<ActionResult>;
   syncHosts(): Promise<ActionResult>;
   /** Linux only: let unprivileged processes bind ports 80 and 443. */
   allowLowPorts(): Promise<ActionResult>;
@@ -134,8 +163,7 @@ export interface LokalApi {
 
   scanPorts(): Promise<ListeningPort[]>;
   pickFolder(): Promise<string | null>;
-  detectProject(dir: string): Promise<ProjectDetection>;
-  suggestPort(): Promise<number>;
+  detectApp(dir: string): Promise<AppDetection>;
   openUrl(url: string): Promise<void>;
   openPath(path: string): Promise<void>;
 }

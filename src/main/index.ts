@@ -1,8 +1,19 @@
 import * as path from "node:path";
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, shell, Tray } from "electron";
-import type { AppState, ProjectInput, Settings } from "@shared/types";
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  Menu,
+  type MenuItemConstructorOptions,
+  nativeImage,
+  nativeTheme,
+  shell,
+  Tray,
+} from "electron";
+import type { AppInput, AppState, AppView, ProjectInput, Settings } from "@shared/types";
 import { Controller } from "./controller";
-import { detectProject } from "./detect";
+import { detectApp } from "./detect";
 
 const isMac = process.platform === "darwin";
 let controller: Controller;
@@ -25,7 +36,7 @@ function createWindow(): void {
     show: false,
     title: "Lokal",
     icon: resource("icon.png"),
-    backgroundColor: nativeTheme.shouldUseDarkColors ? "#0c0a09" : "#fafaf9",
+    backgroundColor: "#0a0a0a",
     titleBarStyle: isMac ? "hiddenInset" : "default",
     trafficLightPosition: { x: 16, y: 18 },
     autoHideMenuBar: true,
@@ -79,26 +90,34 @@ function statusDot(status: string, reachable: boolean): string {
   return "○";
 }
 
+function appMenu(state: AppState, a: AppView): MenuItemConstructorOptions {
+  const rt = state.runtime[a.id];
+  const url = controller.publicUrl(a);
+  const active = rt.status === "running" || rt.status === "starting";
+  return {
+    label: `${statusDot(rt.status, rt.reachable)}  ${a.domains[0] ?? a.name}`,
+    submenu: [
+      { label: "Open in browser", click: () => void shell.openExternal(url) },
+      ...(a.command
+        ? [
+            active
+              ? { label: "Stop dev server", click: () => void controller.stopApp(a.id) }
+              : { label: "Start dev server", click: () => void controller.startApp(a.id) },
+            { label: "Restart dev server", enabled: active, click: () => void controller.restartApp(a.id) },
+          ]
+        : [{ label: `Forwarding to port ${a.port}`, enabled: false }]),
+    ],
+  };
+}
+
 function updateTray(state: AppState): void {
   if (!tray) return;
-  const projectItems = state.projects.map((p) => {
-    const rt = state.runtime[p.id];
-    const url = controller.publicUrl(p);
-    const active = rt.status === "running" || rt.status === "starting";
-    return {
-      label: `${statusDot(rt.status, rt.reachable)}  ${p.domains[0] ?? p.name}`,
-      submenu: [
-        { label: "Open in browser", click: () => void shell.openExternal(url) },
-        ...(p.command
-          ? [
-              active
-                ? { label: "Stop dev server", click: () => void controller.stopProject(p.id) }
-                : { label: "Start dev server", click: () => void controller.startProject(p.id) },
-              { label: "Restart dev server", enabled: active, click: () => void controller.restartProject(p.id) },
-            ]
-          : [{ label: `Forwarding to port ${p.port}`, enabled: false }]),
-      ],
-    };
+  const projectItems: MenuItemConstructorOptions[] = state.projects.flatMap((p) => {
+    const apps = state.apps.filter((a) => a.projectId === p.id);
+    return [
+      { label: `${p.name} — ${p.domain}`, enabled: false },
+      ...(apps.length ? apps.map((a) => appMenu(state, a)) : [{ label: "   No apps yet", enabled: false }]),
+    ];
   });
   const proxyLabel = state.proxy.running
     ? `Proxy running on ${[state.proxy.httpsPort, state.proxy.httpPort].filter(Boolean).join(" / ")}`
@@ -136,16 +155,20 @@ function registerIpc(): void {
   handle("project:delete", (id: string) => controller.deleteProject(id));
   handle("project:start", (id: string) => controller.startProject(id));
   handle("project:stop", (id: string) => controller.stopProject(id));
-  handle("project:restart", (id: string) => controller.restartProject(id));
+  handle("app:save", (input: AppInput) => controller.saveApp(input));
+  handle("app:delete", (id: string) => controller.deleteApp(id));
+  handle("app:start", (id: string) => controller.startApp(id));
+  handle("app:stop", (id: string) => controller.stopApp(id));
+  handle("app:restart", (id: string) => controller.restartApp(id));
   handle("settings:update", (patch: Partial<Settings>) => controller.updateSettings(patch));
   handle("proxy:restart", () => controller.startProxy());
   handle("system:trust", () => controller.trustCa());
+  handle("system:untrust", () => controller.removeCa());
   handle("system:syncHosts", () => controller.syncHosts());
   handle("system:allowLowPorts", () => controller.allowLowPorts());
   handle("system:refresh", () => controller.refreshSystem());
   handle("ports:scan", () => controller.scanPorts());
-  handle("ports:suggest", () => controller.suggestPort());
-  handle("project:detect", (dir: string) => detectProject(dir));
+  handle("app:detect", (dir: string) => detectApp(dir));
   handle("dialog:folder", async () => {
     const result = await dialog.showOpenDialog(window!, { properties: ["openDirectory"] });
     return result.canceled ? null : result.filePaths[0];
@@ -162,6 +185,8 @@ if (!app.requestSingleInstanceLock()) {
   app.on("second-instance", showWindow);
 
   app.whenReady().then(async () => {
+    // Lokal is dark only: native menus, dialogs and scrollbars follow.
+    nativeTheme.themeSource = "dark";
     app.setName("Lokal");
     controller = new Controller(app.getPath("userData"));
     controller.on("state", (state) => {

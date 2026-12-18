@@ -77,7 +77,7 @@ export function SetupBanner({
     );
   }
 
-  if (!system.hostsInSync && state.projects.length > 0) {
+  if (!system.hostsInSync && state.apps.length > 0) {
     banners.push(
       <div key="hosts" className="banner">
         <Icon name="shield" />
@@ -85,7 +85,7 @@ export function SetupBanner({
           <strong>Hosts file out of date.</strong>{" "}
           {system.hostsMissing.length > 0
             ? `${system.hostsMissing.slice(0, 3).join(", ")}${system.hostsMissing.length > 3 ? "…" : ""} won't resolve yet.`
-            : "It lists domains that no project uses."}
+            : "It lists domains that no app uses."}
         </div>
         <Button size="sm" variant="primary" onClick={() => void run(api.syncHosts, "Hosts file updated")} disabled={busy}>
           {busy ? "Waiting…" : "Update hosts"}

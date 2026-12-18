@@ -59,9 +59,9 @@ beforeAll(async () => {
   await new Promise<void>((r) => upstream.listen(0, "127.0.0.1", r));
   upstreamPort = (upstream.address() as AddressInfo).port;
 
-  routes.set("app.test", { projectId: "1", name: "app", port: upstreamPort, rewriteHost: false, managed: true });
-  routes.set("project1.com", { projectId: "2", name: "p1", port: upstreamPort, rewriteHost: true, managed: false });
-  routes.set("down.test", { projectId: "3", name: "down", port: 1, rewriteHost: false, managed: true });
+  routes.set("app.test", { appId: "1", name: "app", port: upstreamPort, rewriteHost: false, managed: true });
+  routes.set("project1.com", { appId: "2", name: "p1", port: upstreamPort, rewriteHost: true, managed: false });
+  routes.set("down.test", { appId: "3", name: "down", port: 1, rewriteHost: false, managed: true });
 
   ca = new CertificateAuthority(fs.mkdtempSync(path.join(os.tmpdir(), "lokal-ca-")));
   proxy = new ProxyServer({

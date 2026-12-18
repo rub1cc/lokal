@@ -55,11 +55,33 @@ describe("certificate encoding", () => {
     const ca = new CertificateAuthority(dir);
     expect(ca.caPemText).not.toBe(oldPem);
     expect(printableStrings(ca.caPemText).every((v) => PRINTABLE.test(v))).toBe(true);
-    expect(ca.retiredSha1s).toHaveLength(1);
-    expect(ca.retiredSha1s[0]).not.toBe(ca.caSha1);
+    expect(ca.retired).toHaveLength(1);
+    expect(ca.retired[0].sha1).not.toBe(ca.caSha1);
+    // The retired certificate is kept so macOS can remove its trust setting; its key is not.
+    expect(fs.readFileSync(ca.retired[0].pemPath, "utf8")).toBe(oldPem);
+    expect(fs.readdirSync(path.dirname(ca.retired[0].pemPath))).toEqual([`${ca.retired[0].sha1}.pem`]);
 
     // A healthy CA is kept on the next start.
     const again = new CertificateAuthority(dir);
     expect(again.caPemText).toBe(ca.caPemText);
+  });
+
+  it("reset deletes the key and issued certificates and starts a new, different CA", () => {
+    const dir = tmpDir();
+    const ca = new CertificateAuthority(dir);
+    const oldSha1 = ca.caSha1;
+    const oldKey = fs.readFileSync(path.join(dir, "ca-key.pem"), "utf8");
+    ca.leafPem("artifact.lokal");
+    ca.secureContext("artifact.lokal");
+
+    ca.reset();
+
+    expect(ca.caSha1).not.toBe(oldSha1);
+    expect(fs.readFileSync(path.join(dir, "ca-key.pem"), "utf8")).not.toBe(oldKey);
+    expect(fs.existsSync(path.join(dir, "hosts", "artifact.lokal.pem"))).toBe(false);
+    expect(ca.retired).toEqual([]);
+    // New leaves chain to the new CA.
+    const leaf = forge.pki.certificateFromPem(ca.leafPem("artifact.lokal"));
+    expect(forge.pki.certificateFromPem(ca.caPemText).verify(leaf)).toBe(true);
   });
 });

@@ -1,29 +1,33 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { AppState, LogLine, Project } from "@shared/types";
+import type { AppState, AppView, LogLine, Project } from "@shared/types";
 import type { Notify } from "../App";
-import { api, cx, formatUptime, projectUrl, stripAnsi } from "../lib";
-import { Button, Icon, StatusBadge, toneOf } from "../ui";
+import { api, appUrl, cx, formatUptime, stripAnsi } from "../lib";
+import { Button, Menu, Icon, StatusBadge, toneOf } from "../ui";
 
 const MAX_LINES = 3000;
 
-export function ProjectView({
+export function AppDetail({
   state,
+  app,
   project,
   notify,
   onEdit,
+  onOpenProject,
 }: {
   state: AppState;
-  project: Project;
+  app: AppView;
+  project: Project | undefined;
   notify: Notify;
   onEdit: () => void;
+  onOpenProject: () => void;
 }) {
-  const rt = state.runtime[project.id];
-  const managed = Boolean(project.command);
+  const rt = state.runtime[app.id];
+  const managed = Boolean(app.command);
   const tone = toneOf(rt, managed);
   const active = rt.status === "running" || rt.status === "starting";
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const url = projectUrl(state, project);
+  const url = appUrl(state, app);
   const [, tick] = useState(0);
 
   useEffect(() => {
@@ -43,18 +47,23 @@ export function ProjectView({
 
   const badgeLabel =
     !managed && rt.reachable
-      ? `Forwarding to :${project.port}`
+      ? `Forwarding to :${app.port}`
       : !managed
-        ? `Nothing on :${project.port}`
+        ? `Nothing on :${app.port}`
         : tone === "external"
-          ? `Port ${project.port} in use outside Lokal`
+          ? `Port ${app.port} in use outside Lokal`
           : undefined;
 
   return (
     <div className="project-view">
       <header className="project-header">
         <div className="project-title">
-          <h1>{project.name}</h1>
+          {project && (
+            <button className="crumb" onClick={onOpenProject}>
+              {project.name} /
+            </button>
+          )}
+          <h1>{app.name}</h1>
           <StatusBadge tone={managed ? tone : rt.reachable ? "running" : "stopped"} label={badgeLabel} />
         </div>
         <div className="project-actions">
@@ -63,22 +72,18 @@ export function ProjectView({
           </Button>
           {managed &&
             (active ? (
-              <>
-                <Button icon="restart" onClick={() => void act(() => api.restartProject(project.id))} disabled={busy} title="Restart" />
-                <Button variant="danger" icon="stop" onClick={() => void act(() => api.stopProject(project.id))} disabled={busy || rt.status === "stopping"}>
-                  Stop
-                </Button>
-              </>
+              <Button variant="danger" icon="stop" onClick={() => void act(() => api.stopApp(app.id))} disabled={busy || rt.status === "stopping"}>
+                Stop
+              </Button>
             ) : (
-              <Button variant="primary" icon="play" onClick={() => void act(() => api.startProject(project.id))} disabled={busy || rt.status === "stopping"}>
+              <Button variant="primary" icon="play" onClick={() => void act(() => api.startApp(app.id))} disabled={busy || rt.status === "stopping"}>
                 Start
               </Button>
             ))}
-          <Button variant="ghost" icon="edit" onClick={onEdit} title="Edit project" />
           {confirmDelete ? (
             <span className="confirm">
-              Delete?
-              <Button variant="danger" size="sm" onClick={() => void act(() => api.deleteProject(project.id))}>
+              Delete {app.name}?
+              <Button variant="danger" size="sm" onClick={() => void act(() => api.deleteApp(app.id))}>
                 Delete
               </Button>
               <Button variant="ghost" size="sm" onClick={() => setConfirmDelete(false)}>
@@ -86,26 +91,37 @@ export function ProjectView({
               </Button>
             </span>
           ) : (
-            <Button variant="ghost" icon="trash" onClick={() => setConfirmDelete(true)} title="Delete project" />
+            <Menu
+              items={[
+                ...(managed
+                  ? [{ label: "Restart", icon: "restart", disabled: !active || busy, onSelect: () => void act(() => api.restartApp(app.id)) }]
+                  : []),
+                { label: "Copy URL", icon: "copy", onSelect: () => void navigator.clipboard.writeText(url).then(() => notify({ ok: true }, "URL copied")) },
+                ...(app.cwd ? [{ label: "Open folder", icon: "folder", onSelect: () => void api.openPath(app.cwd) }] : []),
+                { label: "Edit app", icon: "edit", onSelect: onEdit },
+                "separator",
+                { label: "Delete app…", icon: "trash", danger: true, onSelect: () => setConfirmDelete(true) },
+              ]}
+            />
           )}
         </div>
       </header>
 
       <section className="facts">
         <div className="fact fact-wide">
-          <span className="fact-label">{project.domains.length > 1 ? "Domains" : "Domain"}</span>
+          <span className="fact-label">{app.domains.length > 1 ? "Domains" : "Domain"}</span>
           <span className="domain-list">
-            {project.domains.map((d) => (
+            {app.domains.map((d) => (
               <a
                 key={d}
                 className="domain-link"
-                href={projectUrl(state, project, d)}
+                href={appUrl(state, app, d)}
                 onClick={(e) => {
                   e.preventDefault();
-                  void api.openUrl(projectUrl(state, project, d));
+                  void api.openUrl(appUrl(state, app, d));
                 }}
               >
-                {projectUrl(state, project, d).replace(/^https?:\/\//, "")}
+                {appUrl(state, app, d).replace(/^https?:\/\//, "")}
                 <Icon name="external" size={12} />
               </a>
             ))}
@@ -113,7 +129,10 @@ export function ProjectView({
         </div>
         <div className={cx("fact", !managed && "fact-wide")}>
           <span className="fact-label">Upstream</span>
-          <span className="mono">localhost:{project.port}</span>
+          <span className="mono">
+            localhost:{app.port}
+            {app.autoPort && <span className="muted"> · auto</span>}
+          </span>
         </div>
         {managed && (
           <div className="fact">
@@ -123,28 +142,28 @@ export function ProjectView({
             </span>
           </div>
         )}
-        {project.cwd && (
+        {app.cwd && (
           <div className="fact fact-wide">
             <span className="fact-label">Folder</span>
-            <button className="path-link mono" onClick={() => void api.openPath(project.cwd)} title="Open folder">
+            <button className="path-link mono" onClick={() => void api.openPath(app.cwd)} title="Open folder">
               <Icon name="folder" size={13} />
-              {project.cwd}
+              {app.cwd}
             </button>
           </div>
         )}
         <div className="fact fact-wide">
           <span className="fact-label">Command</span>
-          <span className="mono">{managed ? project.command.replaceAll("{port}", String(project.port)) : "Forward only — start the server yourself"}</span>
+          <span className="mono">{managed ? app.command.replaceAll("{port}", String(app.port)) : "Forward only — start the server yourself"}</span>
         </div>
       </section>
 
       {managed ? (
-        <Logs projectId={project.id} />
+        <Logs appId={app.id} />
       ) : (
         <div className="forward-note">
           <Icon name="arrow" />
           <p>
-            Lokal routes <strong>{project.domains[0]}</strong> to port <strong>{project.port}</strong>. Run your server
+            Lokal routes <strong>{app.domains[0]}</strong> to port <strong>{app.port}</strong>. Run your server
             however you like; add a start command to manage it from here.
           </p>
         </div>
@@ -153,16 +172,16 @@ export function ProjectView({
   );
 }
 
-function Logs({ projectId }: { projectId: string }) {
+function Logs({ appId }: { appId: string }) {
   const [lines, setLines] = useState<LogLine[]>([]);
   const [follow, setFollow] = useState(true);
   const box = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     let alive = true;
-    void api.getLogs(projectId).then((l) => alive && setLines(l));
+    void api.getLogs(appId).then((l) => alive && setLines(l));
     const off = api.onLog((line) => {
-      if (line.projectId !== projectId) return;
+      if (line.appId !== appId) return;
       setLines((prev) => {
         const next = prev.length >= MAX_LINES ? prev.slice(prev.length - MAX_LINES + 1) : prev.slice();
         next.push(line);
@@ -173,7 +192,7 @@ function Logs({ projectId }: { projectId: string }) {
       alive = false;
       off();
     };
-  }, [projectId]);
+  }, [appId]);
 
   useLayoutEffect(() => {
     if (follow && box.current) box.current.scrollTop = box.current.scrollHeight;
@@ -208,7 +227,7 @@ function Logs({ projectId }: { projectId: string }) {
             icon="trash"
             title="Clear output"
             onClick={() => {
-              void api.clearLogs(projectId);
+              void api.clearLogs(appId);
               setLines([]);
             }}
           />

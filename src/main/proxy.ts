@@ -5,7 +5,7 @@ import type { CertificateAuthority } from "./certs";
 import { errorPage } from "./pages";
 
 export interface Route {
-  projectId: string;
+  appId: string;
   name: string;
   port: number;
   rewriteHost: boolean;

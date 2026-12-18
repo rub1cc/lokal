@@ -1,4 +1,4 @@
-import type { AppState, Project } from "@shared/types";
+import type { AppState, AppView } from "@shared/types";
 
 export const api = window.lokal;
 
@@ -9,7 +9,7 @@ export function stripAnsi(text: string): string {
   return text.replace(ANSI, "");
 }
 
-export function projectUrl(state: AppState, project: Project, domain = project.domains[0]): string {
+export function appUrl(state: AppState, app: AppView, domain = app.domains[0]): string {
   const { proxy } = state;
   if (proxy.tls && proxy.httpsPort) {
     return `https://${domain}${proxy.httpsPort === 443 ? "" : `:${proxy.httpsPort}`}`;
