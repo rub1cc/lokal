@@ -188,6 +188,8 @@ if (!app.requestSingleInstanceLock()) {
     // Lokal is dark only: native menus, dialogs and scrollbars follow.
     nativeTheme.themeSource = "dark";
     app.setName("Lokal");
+    // A packaged app takes its Dock icon from icon.icns; `npm run dev` would show Electron's.
+    if (isMac && !app.isPackaged) app.dock?.setIcon(resource("icon.png"));
     controller = new Controller(app.getPath("userData"));
     controller.on("state", (state) => {
       window?.webContents.send("state", state);

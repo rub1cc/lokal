@@ -70,7 +70,7 @@ h2 { font-size: 14px; margin: 0 0 12px; font-weight: 600; letter-spacing: -0.01e
 }
 :root[data-platform="darwin"] .sidebar-head { padding-top: 40px; }
 .brand { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 15px; letter-spacing: -0.02em; }
-.brand-mark { width: 20px; height: 20px; border-radius: 5px; }
+.brand-mark { height: 17px; width: auto; color: var(--fg); margin-right: 2px; }
 .proxy-pill {
   display: inline-flex; align-items: center; gap: 6px;
   font: 11px var(--mono); color: var(--muted);
@@ -287,9 +287,11 @@ input[type="number"] { font-family: var(--mono); }
 .welcome { max-width: 640px; padding-top: 64px; gap: 16px; }
 .welcome h1 { font-size: 32px; letter-spacing: -0.04em; line-height: 1.15; }
 .steps { margin: 12px 0; padding: 0; list-style: none; counter-reset: step; display: flex; flex-direction: column; gap: 14px; color: var(--muted); }
-.steps li { counter-increment: step; display: grid; grid-template-columns: 28px 1fr; gap: 4px; }
+/* Plain text flow, so inline code wraps with the sentence; the number sits in the left gutter. */
+.steps li { counter-increment: step; position: relative; padding-left: 32px; line-height: 1.6; }
 .steps li::before {
-  content: counter(step); display: grid; place-items: center; width: 20px; height: 20px; margin-top: 1px;
+  content: counter(step); position: absolute; left: 0; top: 1px;
+  display: grid; place-items: center; width: 20px; height: 20px;
   border: 1px solid var(--line-strong); border-radius: 50%; font: 11px var(--mono); color: var(--muted);
 }
 .steps strong { color: var(--fg); font-weight: 500; }

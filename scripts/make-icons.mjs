@@ -1,4 +1,4 @@
-// Renders Lokal's app and tray icons as PNGs with signed distance fields. No dependencies.
+// Renders Lokal's "l." app and tray icons as PNGs with signed distance fields. No dependencies.
 import { writeFileSync, mkdirSync } from "node:fs";
 import { deflateSync } from "node:zlib";
 import { join } from "node:path";
@@ -50,13 +50,24 @@ const sdSeg = (x, y, ax, ay, bx, by, w) => {
 };
 const sdCircle = (x, y, cx, cy, r) => Math.hypot(x - cx, y - cy) - r;
 
-/** The glyph: an "L" with a route dot, in unit coordinates. */
+/**
+ * The glyph: "l." — a rounded bar and a dot, the first letter of Lokal and the dot of a
+ * domain. Proportions come from the logo artwork, measured in bar widths:
+ * bar 1 × 3.26, gap 0.185, dot diameter 1.18, bottoms aligned.
+ */
+const MARK_HEIGHT = 0.46; // of the icon canvas
+const U = MARK_HEIGHT / 3.26;
+const DOT_R = 0.59 * U;
+const MARK_WIDTH = U + 0.185 * U + 2 * DOT_R;
+const X0 = 0.5 - MARK_WIDTH / 2;
+const TOP = 0.5 - MARK_HEIGHT / 2;
+const BOTTOM = 0.5 + MARK_HEIGHT / 2;
+
 function glyph(x, y) {
-  const w = 0.07;
+  const barX = X0 + U / 2;
   return Math.min(
-    sdSeg(x, y, 0.37, 0.28, 0.37, 0.69, w),
-    sdSeg(x, y, 0.37, 0.69, 0.65, 0.69, w),
-    sdCircle(x, y, 0.64, 0.36, 0.085)
+    sdSeg(x, y, barX, TOP + U / 2, barX, BOTTOM - U / 2, U / 2),
+    sdCircle(x, y, X0 + U + 0.185 * U + DOT_R, BOTTOM - DOT_R, DOT_R)
   );
 }
 const cover = (d, size) => Math.max(0, Math.min(1, 0.5 - d * size));
@@ -70,9 +81,13 @@ function render(size, { background, inset = 0.1, glyphColor = [255, 255, 255], g
       let r = 0, g = 0, b = 0, a = 0;
       if (background) {
         const h = 0.5 - inset;
-        const bgA = cover(sdBox(x, y, 0.5, 0.5, h, h * 0.45), size);
-        const t = (x + y) / 2;
-        r = mix(45, 13, t); g = mix(212, 118, t); b = mix(191, 110, t); a = bgA;
+        const d = sdBox(x, y, 0.5, 0.5, h, h * 0.45);
+        // Near-black tile, a touch lighter at the top, with a faint edge so it reads on dark docks.
+        const t = (y - inset) / (1 - 2 * inset);
+        const base = mix(26, 10, Math.max(0, Math.min(1, t)));
+        const edge = Math.max(0, Math.min(1, cover(d, size) - cover(d + 0.006, size))) * 0.12;
+        r = g = b = base + (255 - base) * edge;
+        a = cover(d, size);
       }
       const gx = 0.5 + (x - 0.5) / glyphScale, gy = 0.5 + (y - 0.5) / glyphScale;
       const ga = cover(glyph(gx, gy) * glyphScale, size);
@@ -92,8 +107,8 @@ function render(size, { background, inset = 0.1, glyphColor = [255, 255, 255], g
 
 writeFileSync(join(out, "icon.png"), render(1024, { background: true }));
 // macOS template images: black + alpha; the OS tints them for light and dark menu bars.
-writeFileSync(join(out, "trayTemplate.png"), render(16, { glyphColor: [0, 0, 0], glyphScale: 1.45 }));
-writeFileSync(join(out, "trayTemplate@2x.png"), render(32, { glyphColor: [0, 0, 0], glyphScale: 1.45 }));
-writeFileSync(join(out, "tray.png"), render(32, { background: true, inset: 0.02 }));
-writeFileSync(join(out, "tray@2x.png"), render(64, { background: true, inset: 0.02 }));
+writeFileSync(join(out, "trayTemplate.png"), render(16, { glyphColor: [0, 0, 0], glyphScale: 1.75 }));
+writeFileSync(join(out, "trayTemplate@2x.png"), render(32, { glyphColor: [0, 0, 0], glyphScale: 1.75 }));
+writeFileSync(join(out, "tray.png"), render(32, { background: true, inset: 0.02, glyphScale: 1.3 }));
+writeFileSync(join(out, "tray@2x.png"), render(64, { background: true, inset: 0.02, glyphScale: 1.3 }));
 console.log("icons written to", out);

@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Browser</title>
+<style>
+  @font-face { font-family: Geist; src: url("../node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2") format("woff2"); font-weight: 100 900; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #1c1c1e; font-family: Geist, -apple-system, sans-serif; color: #ededed; overflow: hidden; -webkit-font-smoothing: antialiased; }
+  .chrome { height: 92px; background: #1c1c1e; border-bottom: 1px solid #2c2c2e; padding: 0 16px; display: flex; flex-direction: column; justify-content: center; gap: 10px; }
+  .tabs { display: flex; gap: 6px; padding-left: 70px; }
+  .tab { display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 14px; border-radius: 8px; font-size: 13px; color: #a1a1a1; min-width: 190px; }
+  .tab.active { background: #2c2c2e; color: #ededed; }
+  .fav { width: 14px; height: 14px; border-radius: 4px; background: #3a3a3c; flex-shrink: 0; }
+  .bar { display: flex; align-items: center; gap: 12px; }
+  .nav { display: flex; gap: 14px; color: #6e6e73; font-size: 16px; padding: 0 6px; }
+  .address {
+    flex: 1; height: 34px; border-radius: 9px; background: #2c2c2e; display: flex; align-items: center; gap: 8px;
+    padding: 0 14px; font-size: 14.5px; color: #ededed; border: 1px solid transparent;
+  }
+  .address.focus { border-color: #52a8ff; box-shadow: 0 0 0 3px rgba(82,168,255,.2); }
+  .lock { width: 13px; height: 13px; color: #a1a1a1; display: none; }
+  .address.secure .lock { display: block; }
+  .scheme { color: #8e8e93; }
+  .caret { display: inline-block; width: 1px; height: 17px; background: #ededed; margin-left: 1px; animation: blink 1s steps(1) infinite; }
+  .address:not(.focus) .caret { display: none; }
+  @keyframes blink { 50% { opacity: 0; } }
+  .page { position: absolute; top: 92px; left: 0; right: 0; bottom: 0; background: #0b0b0c; }
+  iframe { width: 100%; height: 100%; border: 0; background: #fff; opacity: 0; transition: opacity .25s ease; }
+  iframe.loaded { opacity: 1; }
+  .progress { position: absolute; top: 91px; left: 0; height: 2px; background: #52a8ff; width: 0; transition: width .5s ease; }
+</style>
+</head>
+<body>
+  <div class="chrome">
+    <div class="tabs"><div class="tab active" id="tab"><span class="fav"></span><span id="title">New Tab</span></div></div>
+    <div class="bar">
+      <div class="nav">‹ ›</div>
+      <div class="address focus" id="address">
+        <svg class="lock" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg>
+        <span id="text"></span><span class="caret"></span>
+      </div>
+    </div>
+  </div>
+  <div class="progress" id="progress"></div>
+  <div class="page"><iframe id="frame"></iframe></div>
+<script>
+  const text = document.getElementById("text");
+  const address = document.getElementById("address");
+  const frame = document.getElementById("frame");
+  const progress = document.getElementById("progress");
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  /** Type a host into the address bar, then load `realUrl` while showing https://<typed>. */
+  window.go = async (typed, realUrl, title) => {
+    address.classList.add("focus");
+    address.classList.remove("secure");
+    text.textContent = "";
+    for (const ch of typed) {
+      text.textContent += ch;
+      await sleep(70 + Math.random() * 50);
+    }
+    await sleep(350);
+    address.classList.remove("focus");
+    frame.classList.remove("loaded");
+    progress.style.transition = "none"; progress.style.width = "0"; progress.style.opacity = "1";
+    requestAnimationFrame(() => { progress.style.transition = "width .6s ease"; progress.style.width = "70%"; });
+    await new Promise((resolve) => { frame.onload = resolve; frame.src = realUrl; });
+    progress.style.width = "100%";
+    setTimeout(() => (progress.style.opacity = "0"), 250);
+    frame.classList.add("loaded");
+    address.classList.add("secure");
+    const [host, ...rest] = typed.split("/");
+    text.innerHTML = `<span class="scheme">https://</span>${host}${rest.length ? "/" + rest.join("/") : ""}`;
+    document.getElementById("title").textContent = title;
+  };
+</script>
+</body>
+</html>

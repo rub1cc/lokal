@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ActionResult, AppState, AppView, ProjectInput } from "@shared/types";
 import { api, cx } from "./lib";
-import iconUrl from "../../../resources/icon.png";
 import { Button, Icon, StatusDot, toneOf } from "./ui";
 import { AppDetail } from "./components/AppDetail";
 import { AppEditor, type AppEditorInitial } from "./components/AppEditor";
@@ -77,20 +76,24 @@ export function App() {
     if (state) document.documentElement.dataset.platform = state.system.platform;
   }, [state?.system.platform]);
 
+  // Remember the project of the app on screen, to fall back to it if the app is deleted.
+  const lastProject = useRef<string | undefined>(undefined);
+  // Everything the UI has seen. A selection is only "gone" once it was seen and then removed:
+  // right after saving, the new item is selected before the state that contains it arrives.
+  const seen = useRef(new Set<string>());
+
   // Keep the selection valid when projects or apps are removed.
   useEffect(() => {
     if (!state) return;
-    const gone =
-      (view.kind === "project" && !state.projects.some((p) => p.id === view.id)) ||
-      (view.kind === "app" && !state.apps.some((a) => a.id === view.id));
+    const present = new Set([...state.projects.map((p) => p.id), ...state.apps.map((a) => a.id)]);
+    const selected = view.kind === "project" || view.kind === "app" ? view.id : undefined;
+    const gone = selected !== undefined && !present.has(selected) && seen.current.has(selected);
+    for (const id of present) seen.current.add(id);
     if (!gone) return;
     const parent = view.kind === "app" ? lastProject.current : undefined;
-    if (parent && state.projects.some((p) => p.id === parent)) setView({ kind: "project", id: parent });
+    if (parent && present.has(parent)) setView({ kind: "project", id: parent });
     else setView(state.projects.length ? { kind: "project", id: state.projects[0].id } : { kind: "welcome" });
   }, [state, view]);
-
-  // Remember the project of the app on screen, to fall back to it if the app is deleted.
-  const lastProject = useRef<string | undefined>(undefined);
 
   const notify: Notify = useCallback(
     (result, success) => {
@@ -137,7 +140,11 @@ export function App() {
       <aside className="sidebar">
         <div className="sidebar-head drag">
           <div className="brand">
-            <img className="brand-mark" src={iconUrl} alt="" />
+            <svg className="brand-mark" viewBox="0 0 237 326" aria-hidden="true">
+              {/* "l." — same proportions as the app icon (scripts/make-icons.mjs). */}
+              <rect x="0" y="0" width="100" height="326" rx="50" fill="currentColor" />
+              <circle cx="177.5" cy="267" r="59" fill="currentColor" />
+            </svg>
             Lokal
           </div>
           <span
